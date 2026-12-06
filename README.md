@@ -21,13 +21,22 @@ dépendance externe : un petit serveur Node.js (modules natifs uniquement) + une
 
 ## ▶️ Lancer l'application
 
+### Mode serveur (recommandé, multi-appareils)
+
 ```bash
 npm start          # ou : node server.js
 # puis ouvrir http://localhost:3000
 ```
 
 La variable d'environnement `PORT` permet de changer le port (ex. `PORT=8080 npm start`).
-Les données sont stockées dans `data.json` (créé automatiquement, ignoré par git).
+Les données sont stockées dans `data.json` (créé automatiquement, ignoré par git) et **partagées entre tous les visiteurs**.
+
+### Mode GitHub Pages (statique)
+
+Le dépôt est aussi déployé automatiquement sur **GitHub Pages** (workflow `.github/workflows/pages.yml`, dossier `public/`).
+Sans serveur, l'application fonctionne en mode hors-ligne : mêmes règles de tirage, mais les données sont stockées
+dans le `localStorage` du navigateur (par appareil, idéal pour tester ou pour une utilisation sur une seule machine).
+Un bandeau 📴 prévient quand ce mode est actif.
 
 ## 🗺️ API
 

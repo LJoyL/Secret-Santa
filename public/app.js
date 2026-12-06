@@ -1,10 +1,15 @@
+const LOCAL_KEY = 'secretSantaState.v1';
+
 const state = {
+  mode: 'server',
   settings: {},
   participants: [],
   drawn: false,
+  assignments: {},
 };
 
 const els = {
+  modeBanner: document.getElementById('mode-banner'),
   eventName: document.getElementById('event-name'),
   badgeDate: document.getElementById('badge-date'),
   badgeBudget: document.getElementById('badge-budget'),
@@ -35,6 +40,59 @@ const els = {
   toast: document.getElementById('toast'),
 };
 
+function randomInt(max) {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return buf[0] % max;
+}
+
+function uid() {
+  return crypto.randomUUID();
+}
+
+function shuffled(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function localDraw(participants) {
+  const adults = participants.filter((p) => p.gives);
+  const kids = participants.filter((p) => !p.gives);
+  if (adults.length === 0) throw new Error('Ajoutez au moins un adulte qui offre des cadeaux.');
+  const assignments = {};
+  adults.forEach((a) => {
+    assignments[a.id] = { adult: null, kid: null };
+  });
+  if (kids.length > 0) {
+    if (adults.length !== kids.length) {
+      throw new Error(
+        `Il faut autant d'adultes (${adults.length}) que d'enfants (${kids.length}) : chaque adulte offre un cadeau à un enfant et chaque enfant en reçoit un seul, d'un adulte.`
+      );
+    }
+    const shuffledKids = shuffled(kids.map((k) => k.id));
+    adults.forEach((a, i) => {
+      assignments[a.id].kid = shuffledKids[i];
+    });
+  }
+  const adultIds = adults.map((a) => a.id);
+  let deranged = null;
+  if (adultIds.length >= 2) {
+    for (let attempt = 0; attempt < 500 && !deranged; attempt++) {
+      const sh = shuffled(adultIds);
+      if (sh.every((id, i) => id !== adultIds[i])) deranged = sh;
+    }
+  }
+  if (!deranged) throw new Error('Il faut au moins deux adultes pour que chacun offre un cadeau à un autre adulte.');
+  adults.forEach((a, i) => {
+    assignments[a.id].adult = deranged[i];
+  });
+  return assignments;
+}
+
 async function api(path, options = {}) {
   const res = await fetch(path, {
     headers: { 'Content-Type': 'application/json' },
@@ -45,6 +103,168 @@ async function api(path, options = {}) {
     throw new Error(data.error || 'Une erreur est survenue.');
   }
   return data;
+}
+
+function loadLocal() {
+  try {
+    const raw = localStorage.getItem(LOCAL_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (err) {}
+  return { settings: { eventName: 'Secret Santa de Noël', date: '', budget: '' }, participants: [], assignments: {} };
+}
+
+function persistLocal() {
+  localStorage.setItem(LOCAL_KEY, JSON.stringify({
+    settings: state.settings,
+    participants: state.participants,
+    assignments: state.assignments,
+  }));
+}
+
+function applyState(data) {
+  state.settings = data.settings;
+  state.participants = data.participants;
+  state.drawn = Object.keys(data.assignments || {}).length > 0;
+  state.assignments = data.assignments || {};
+  render();
+}
+
+const actions = {
+  async load() {
+    try {
+      const data = await api('/api/state');
+      state.mode = 'server';
+      applyState(data);
+    } catch (err) {
+      state.mode = 'local';
+      applyState(loadLocal());
+    }
+    els.modeBanner.hidden = state.mode !== 'local';
+  },
+
+  async saveSettings() {
+    const payload = {
+      eventName: els.settingName.value,
+      date: els.settingDate.value,
+      budget: els.settingBudget.value,
+    };
+    if (state.mode === 'server') {
+      applyState(await api('/api/settings', { method: 'PUT', body: JSON.stringify(payload) }));
+    } else {
+      if (!payload.eventName.trim()) throw new Error("Le nom de l'événement est obligatoire.");
+      if (payload.date && !/^\d{4}-\d{2}-\d{2}$/.test(payload.date)) throw new Error('La date doit être au format AAAA-MM-JJ.');
+      if (payload.budget && !/^\d+(\.\d{1,2})?$/.test(payload.budget.replace(',', '.'))) throw new Error('Le budget doit être un nombre positif (ex. 20 ou 25.50).');
+      state.settings = { eventName: payload.eventName.trim(), date: payload.date, budget: payload.budget.replace(',', '.') };
+      persistLocal();
+      render();
+    }
+  },
+
+  async addParticipant() {
+    const name = els.participantName.value.trim();
+    const gives = !els.participantKid.checked;
+    if (state.mode === 'server') {
+      const participant = await api('/api/participants', { method: 'POST', body: JSON.stringify({ name, gives }) });
+      state.participants.push(participant);
+      state.drawn = false;
+      state.assignments = {};
+      render();
+      return participant;
+    }
+    if (!name) throw new Error('Le nom est obligatoire.');
+    if (state.participants.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw new Error('Ce nom existe déjà.');
+    const participant = { id: uid(), name, gives, wishes: [] };
+    state.participants.push(participant);
+    state.drawn = false;
+    state.assignments = {};
+    persistLocal();
+    render();
+    return participant;
+  },
+
+  async deleteParticipant(id) {
+    if (state.mode === 'server') {
+      applyState(await api(`/api/participants/${id}`, { method: 'DELETE' }));
+    } else {
+      state.participants = state.participants.filter((p) => p.id !== id);
+      state.assignments = {};
+      state.drawn = false;
+      persistLocal();
+      render();
+    }
+  },
+
+  async addWish(participantId, text) {
+    if (state.mode === 'server') {
+      const updated = await api(`/api/participants/${participantId}/wishes`, { method: 'POST', body: JSON.stringify({ text }) });
+      replaceParticipant(updated);
+    } else {
+      const p = state.participants.find((x) => x.id === participantId);
+      if (!p) throw new Error('Participant introuvable.');
+      if (!text.trim()) throw new Error('Le souhait ne peut pas être vide.');
+      p.wishes.push({ id: uid(), text: text.trim() });
+      persistLocal();
+      render();
+    }
+  },
+
+  async deleteWish(participantId, wishId) {
+    if (state.mode === 'server') {
+      const updated = await api(`/api/participants/${participantId}/wishes/${wishId}`, { method: 'DELETE' });
+      replaceParticipant(updated);
+    } else {
+      const p = state.participants.find((x) => x.id === participantId);
+      if (!p) throw new Error('Participant introuvable.');
+      p.wishes = p.wishes.filter((w) => w.id !== wishId);
+      persistLocal();
+      render();
+    }
+  },
+
+  async draw() {
+    if (state.mode === 'server') {
+      await api('/api/draw', { method: 'POST' });
+      state.drawn = true;
+      render();
+    } else {
+      state.assignments = localDraw(state.participants);
+      state.drawn = true;
+      persistLocal();
+      render();
+    }
+  },
+
+  async resetDraw() {
+    if (state.mode === 'server') {
+      applyState(await api('/api/reset-draw', { method: 'POST' }));
+    } else {
+      state.assignments = {};
+      state.drawn = false;
+      persistLocal();
+      render();
+    }
+  },
+
+  async reveal(id) {
+    if (state.mode === 'server') {
+      return api(`/api/assignment/${id}`);
+    }
+    const assignment = state.assignments[id];
+    if (!assignment) throw new Error('Pas de tirage pour ce participant.');
+    const giver = state.participants.find((p) => p.id === id);
+    const find = (rid) => state.participants.find((p) => p.id === rid);
+    return {
+      giver: giver.name,
+      adult: assignment.adult ? find(assignment.adult) : null,
+      kid: assignment.kid ? find(assignment.kid) : null,
+    };
+  },
+};
+
+function replaceParticipant(updated) {
+  const idx = state.participants.findIndex((x) => x.id === updated.id);
+  if (idx !== -1) state.participants[idx] = updated;
+  render();
 }
 
 function toast(message, isError = false) {
@@ -120,9 +340,7 @@ function renderParticipant(p) {
   del.title = 'Supprimer ce participant';
   del.addEventListener('click', async () => {
     try {
-      const updated = await api(`/api/participants/${p.id}`, { method: 'DELETE' });
-      Object.assign(state, updated);
-      render();
+      await actions.deleteParticipant(p.id);
       toast(`${p.name} a été retiré de la liste.`);
     } catch (err) {
       toast(err.message, true);
@@ -147,13 +365,7 @@ function renderParticipant(p) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      const updated = await api(`/api/participants/${p.id}/wishes`, {
-        method: 'POST',
-        body: JSON.stringify({ text: input.value }),
-      });
-      const idx = state.participants.findIndex((x) => x.id === p.id);
-      state.participants[idx] = updated;
-      render();
+      await actions.addWish(p.id, input.value);
       toast('Souhait ajouté ! 🎁');
     } catch (err) {
       toast(err.message, true);
@@ -180,10 +392,7 @@ function renderParticipant(p) {
       delWish.title = 'Supprimer ce souhait';
       delWish.addEventListener('click', async () => {
         try {
-          const updated = await api(`/api/participants/${p.id}/wishes/${w.id}`, { method: 'DELETE' });
-          const idx = state.participants.findIndex((x) => x.id === p.id);
-          state.participants[idx] = updated;
-          render();
+          await actions.deleteWish(p.id, w.id);
         } catch (err) {
           toast(err.message, true);
         }
@@ -196,68 +405,6 @@ function renderParticipant(p) {
 
   return div;
 }
-
-els.settingsForm.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  try {
-    const updated = await api('/api/settings', {
-      method: 'PUT',
-      body: JSON.stringify({
-        eventName: els.settingName.value,
-        date: els.settingDate.value,
-        budget: els.settingBudget.value,
-      }),
-    });
-    Object.assign(state, updated);
-    render();
-    toast('Paramètres enregistrés ! ⚙️');
-  } catch (err) {
-    toast(err.message, true);
-  }
-});
-
-els.participantForm.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  try {
-    const participant = await api('/api/participants', {
-      method: 'POST',
-      body: JSON.stringify({
-        name: els.participantName.value,
-        gives: !els.participantKid.checked,
-      }),
-    });
-    state.participants.push(participant);
-    state.drawn = false;
-    els.participantName.value = '';
-    els.participantKid.checked = false;
-    render();
-    toast(`${participant.name} rejoint le Secret Santa ! 🎄`);
-  } catch (err) {
-    toast(err.message, true);
-  }
-});
-
-els.drawBtn.addEventListener('click', async () => {
-  try {
-    await api('/api/draw', { method: 'POST' });
-    state.drawn = true;
-    render();
-    toast('🎉 Tirage au sort effectué !');
-  } catch (err) {
-    toast(err.message, true);
-  }
-});
-
-els.resetDrawBtn.addEventListener('click', async () => {
-  try {
-    const updated = await api('/api/reset-draw', { method: 'POST' });
-    Object.assign(state, updated);
-    render();
-    toast('Tirage annulé.');
-  } catch (err) {
-    toast(err.message, true);
-  }
-});
 
 function renderWishList(ul, wishes) {
   ul.innerHTML = '';
@@ -280,12 +427,52 @@ function renderWishList(ul, wishes) {
   }
 }
 
+els.settingsForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await actions.saveSettings();
+    toast('Paramètres enregistrés ! ⚙️');
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+els.participantForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const participant = await actions.addParticipant();
+    els.participantName.value = '';
+    els.participantKid.checked = false;
+    toast(`${participant.name} rejoint le Secret Santa ! 🎄`);
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+els.drawBtn.addEventListener('click', async () => {
+  try {
+    await actions.draw();
+    toast('🎉 Tirage au sort effectué !');
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+els.resetDrawBtn.addEventListener('click', async () => {
+  try {
+    await actions.resetDraw();
+    toast('Tirage annulé.');
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
 els.revealForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const id = els.revealSelect.value;
   if (!id) return;
   try {
-    const result = await api(`/api/assignment/${id}`);
+    const result = await actions.reveal(id);
     els.revealTitle.textContent = `🎅 ${result.giver}, voici tes deux cadeaux à offrir :`;
     els.revealAdultName.textContent = `🎁 ${result.adult ? result.adult.name : '—'} 🎁`;
     renderWishList(els.revealAdultWishes, result.adult && result.adult.wishes);
@@ -358,12 +545,4 @@ els.revealModal.addEventListener('click', (e) => {
   tick();
 })();
 
-(async function load() {
-  try {
-    const data = await api('/api/state');
-    Object.assign(state, data);
-    render();
-  } catch (err) {
-    toast(err.message, true);
-  }
-})();
+actions.load().catch((err) => toast(err.message, true));
