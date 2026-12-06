@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>🎄 Secret Santa de Noël</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎄</text></svg>">
+</head>
+<body>
+  <canvas id="snow"></canvas>
+
+  <p id="mode-banner" class="mode-banner" hidden>
+    📴 Mode GitHub Pages : les données sont stockées dans ce navigateur (localStorage), pas partagées entre appareils.
+  </p>
+
+  <header class="hero">
+    <h1>🎄 <span id="event-name">Secret Santa de Noël</span> 🎁</h1>
+    <div class="badges">
+      <span class="badge" id="badge-date">📅 Date non définie</span>
+      <span class="badge" id="badge-budget">💰 Budget non défini</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="card" id="settings-card">
+      <h2>⚙️ Paramètres de l'événement</h2>
+      <form id="settings-form" class="settings-form">
+        <label>
+          Nom de l'événement
+          <input type="text" id="setting-name" maxlength="80" required>
+        </label>
+        <label>
+          Date du échange de cadeaux
+          <input type="date" id="setting-date">
+        </label>
+        <label>
+          Budget par cadeau (€)
+          <input type="number" id="setting-budget" min="0" step="0.01" placeholder="ex. 25">
+        </label>
+        <button type="submit" class="btn">💾 Enregistrer</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>🧑‍🤝‍🧑 Ajouter un participant</h2>
+      <form id="participant-form" class="participant-form">
+        <input type="text" id="participant-name" maxlength="60" placeholder="Prénom ou nom" required>
+        <label class="checkbox-label">
+          <input type="checkbox" id="participant-kid">
+          🧸 Reçoit uniquement des cadeaux (enfant)
+        </label>
+        <button type="submit" class="btn">➕ Ajouter</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>🎅 Liste des participants <span id="participant-count" class="count"></span></h2>
+      <div id="participants" class="participants"></div>
+    </section>
+
+    <section class="card draw-card">
+      <h2>🎲 Le tirage au sort</h2>
+      <div id="draw-before">
+        <p>Quand tout le monde est inscrit et que les listes de souhaits sont prêtes, lancez le tirage !</p>
+        <p class="draw-rules">
+          🎄 Règle du jeu : chaque <strong>adulte</strong> offre <strong>1 cadeau à un autre adulte</strong> et
+          <strong>1 cadeau à un enfant</strong>. Chaque <strong>enfant</strong> reçoit <strong>1 seul cadeau, d'un adulte</strong>.
+          Il faut donc autant d'adultes que d'enfants.
+        </p>
+        <button id="draw-btn" class="btn btn-big">✨ Lancer le tirage au sort</button>
+      </div>
+      <div id="draw-after" hidden>
+        <p class="drawn-msg">🎉 Le tirage a été effectué ! Chacun peut découvrir à qui il offre un cadeau.</p>
+        <form id="reveal-form" class="reveal-form">
+          <select id="reveal-select" required>
+            <option value="">— Choisis ton nom —</option>
+          </select>
+          <button type="submit" class="btn">🔓 Découvrir mon tirage</button>
+        </form>
+        <button id="reset-draw-btn" class="btn btn-danger">↩️ Annuler le tirage</button>
+      </div>
+    </section>
+  </main>
+
+  <div id="reveal-modal" class="modal" hidden>
+    <div class="modal-content">
+      <button id="modal-close" class="modal-close" aria-label="Fermer">✖</button>
+      <h2 id="reveal-title"></h2>
+      <div class="reveal-block">
+        <h3>🧑 Cadeau pour un adulte</h3>
+        <p class="reveal-recipient" id="reveal-adult-name"></p>
+        <ul id="reveal-adult-wishes" class="wishes"></ul>
+      </div>
+      <div class="reveal-block" id="reveal-kid-block">
+        <h3>🧸 Cadeau pour un enfant</h3>
+        <p class="reveal-recipient" id="reveal-kid-name"></p>
+        <ul id="reveal-kid-wishes" class="wishes"></ul>
+      </div>
+      <p id="reveal-budget" class="reveal-budget"></p>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

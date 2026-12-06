@@ -1,0 +1,10 @@
+{
+  "name": "secret-santa",
+  "version": "1.0.0",
+  "description": "Application Secret Santa en français, thémée Noël, avec liste de souhaits, budget et date personnalisables",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "license": "MIT"
+}
